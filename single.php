@@ -18,10 +18,13 @@ get_header();
 		$gallery    = mimrot_get_post_gallery_images( $post_id );
 		$first_img  = ! empty( $gallery ) ? $gallery[0] : null;
 		$full_url   = $first_img ? $first_img['full'] : '';
-		$large_url  = $first_img ? $first_img['large'] : '';
-		$med_url    = $first_img ? $first_img['med'] : '';
+		$file_meta  = $first_img && ! empty( $first_img['meta_label'] ) ? $first_img['meta_label'] : '';
 		$bg_art     = $full_url ? 'url(' . esc_url( $full_url ) . ')' : mimrot_fallback_gradient( $post_id );
-		$dl_name    = sanitize_title( get_the_title() ) . '.jpg';
+		$dl_ext     = $full_url ? pathinfo( (string) wp_parse_url( $full_url, PHP_URL_PATH ), PATHINFO_EXTENSION ) : '';
+		$dl_name    = sanitize_title( get_the_title() ) . '.' . ( $dl_ext ? strtolower( $dl_ext ) : 'jpg' );
+		$saves      = mimrot_get_saves_count( $post_id );
+		$downloads  = mimrot_get_downloads_count( $post_id );
+		$first_col  = ! empty( $colors ) ? $colors[0] : '#ff6a1a';
 		?>
 		<div class="crumb">
 			<a href="<?php echo esc_url( home_url( '/' ) ); ?>"><?php esc_html_e( 'Wallpapers', 'mimrot-wallpapers' ); ?></a>
@@ -38,6 +41,11 @@ get_header();
 					<button type="button" data-d="desk"><?php esc_html_e( 'Desktop', 'mimrot-wallpapers' ); ?></button>
 					<button type="button" data-d="phone"><?php esc_html_e( 'Phone', 'mimrot-wallpapers' ); ?></button>
 					<button type="button" data-d="clock" id="ck"><?php esc_html_e( 'Lock screen', 'mimrot-wallpapers' ); ?></button>
+					<?php if ( $full_url ) : ?>
+						<button type="button" data-action="fullscreen" id="fsBtn" aria-label="<?php esc_attr_e( 'Full screen preview', 'mimrot-wallpapers' ); ?>">
+							&#x26F6; <?php esc_html_e( 'Preview', 'mimrot-wallpapers' ); ?>
+						</button>
+					<?php endif; ?>
 				</div>
 				<div class="dev full off" id="dev">
 					<?php if ( $full_url ) : ?>
@@ -54,8 +62,7 @@ get_header();
 								class="stage-thumb<?php echo 0 === $g_idx ? ' is-active' : ''; ?>"
 								data-gallery-idx="<?php echo esc_attr( $g_idx ); ?>"
 								data-full="<?php echo esc_url( $g_img['full'] ); ?>"
-								data-large="<?php echo esc_url( $g_img['large'] ); ?>"
-								data-med="<?php echo esc_url( $g_img['med'] ); ?>"
+								data-meta="<?php echo esc_attr( $g_img['meta_label'] ); ?>"
 								aria-label="<?php echo esc_attr( $g_img['alt'] ); ?>"
 							>
 								<img src="<?php echo esc_url( $g_img['thumb'] ); ?>" alt="<?php echo esc_attr( $g_img['alt'] ); ?>" loading="lazy" />
@@ -78,31 +85,29 @@ get_header();
 					if ( has_excerpt() ) {
 						the_excerpt();
 					} else {
-						echo '<p>' . esc_html__( 'A free HD and 4K wallpaper ready for your phone or computer. Pick a size, download, and set it as your background.', 'mimrot-wallpapers' ) . '</p>';
+						echo '<p>' . esc_html__( 'A free HD and 4K wallpaper ready for your phone or computer. Download and set it as your background.', 'mimrot-wallpapers' ) . '</p>';
 					}
 					?>
 				</div>
 
 				<div class="box">
-					<h4><?php esc_html_e( 'Choose a size', 'mimrot-wallpapers' ); ?></h4>
-					<div class="sizes" id="sizes">
-						<button type="button" class="sz" data-device="phone" data-url="<?php echo esc_url( $med_url ? $med_url : $full_url ); ?>">
-							<span><?php esc_html_e( 'Phone HD', 'mimrot-wallpapers' ); ?></span>
-							<span>1080 &times; 1920</span>
-						</button>
-						<button type="button" class="sz" data-device="phone" data-url="<?php echo esc_url( $large_url ? $large_url : $full_url ); ?>">
-							<span><?php esc_html_e( 'Phone QHD', 'mimrot-wallpapers' ); ?></span>
-							<span>1440 &times; 3200</span>
-						</button>
-						<button type="button" class="sz on" data-device="desk" data-url="<?php echo esc_url( $full_url ); ?>">
-							<span><?php esc_html_e( 'Desktop 4K', 'mimrot-wallpapers' ); ?></span>
-							<span>3840 &times; 2160</span>
-						</button>
+					<div class="file-meta-row">
+						<span id="fileMeta" class="file-meta"><?php echo esc_html( $file_meta ? $file_meta : __( 'Original quality', 'mimrot-wallpapers' ) ); ?></span>
+						<span class="file-counts">
+							<span data-save-count="<?php echo esc_attr( $post_id ); ?>"><?php echo esc_html( (string) $saves ); ?></span> <?php esc_html_e( 'saves', 'mimrot-wallpapers' ); ?>
+							&middot;
+							<span id="dlCount" data-dl-count="<?php echo esc_attr( $post_id ); ?>"><?php echo esc_html( (string) $downloads ); ?></span> <?php esc_html_e( 'downloads', 'mimrot-wallpapers' ); ?>
+						</span>
 					</div>
-
 					<?php if ( $full_url ) : ?>
-						<a class="cta dl" id="dl" href="<?php echo esc_url( $full_url ); ?>" download="<?php echo esc_attr( $dl_name ); ?>">
-							<?php esc_html_e( 'Download 3840 × 2160', 'mimrot-wallpapers' ); ?>
+						<a
+							class="cta dl"
+							id="dl"
+							href="<?php echo esc_url( $full_url ); ?>"
+							download="<?php echo esc_attr( $dl_name ); ?>"
+							data-post-id="<?php echo esc_attr( $post_id ); ?>"
+						>
+							<?php esc_html_e( 'Download wallpaper', 'mimrot-wallpapers' ); ?>
 						</a>
 					<?php else : ?>
 						<button class="cta dl" id="dl" type="button" disabled>
@@ -120,6 +125,14 @@ get_header();
 							</button>
 						<?php endforeach; ?>
 					</div>
+					<a
+						class="color-find-link"
+						id="colorSearchLink"
+						href="<?php echo esc_url( add_query_arg( 'color', $first_col, home_url( '/' ) ) . '#browse' ); ?>"
+					>
+						<span class="color-swatch-mini" id="colorSearchDot" style="background:<?php echo esc_attr( $first_col ); ?>"></span>
+						<span id="colorSearchText"><?php echo esc_html( sprintf( __( 'Find wallpapers with %s', 'mimrot-wallpapers' ), $first_col ) ); ?></span> &rarr;
+					</a>
 				</div>
 
 				<div class="box">
@@ -148,6 +161,27 @@ get_header();
 			</div>
 		</article>
 
+		<?php if ( $full_url ) : ?>
+			<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="<?php esc_attr_e( 'Full screen wallpaper preview', 'mimrot-wallpapers' ); ?>" hidden>
+				<div class="lightbox-bar">
+					<span id="lightboxMeta" class="file-meta"><?php echo esc_html( $file_meta ); ?></span>
+					<div class="lightbox-actions">
+						<a
+							class="cta lightbox-dl"
+							id="lightboxDl"
+							href="<?php echo esc_url( $full_url ); ?>"
+							download="<?php echo esc_attr( $dl_name ); ?>"
+							data-post-id="<?php echo esc_attr( $post_id ); ?>"
+						>
+							<?php esc_html_e( 'Download', 'mimrot-wallpapers' ); ?>
+						</a>
+						<button type="button" class="lightbox-close" id="lightboxClose" aria-label="<?php esc_attr_e( 'Close preview', 'mimrot-wallpapers' ); ?>">&times;</button>
+					</div>
+				</div>
+				<img id="lightboxImg" src="<?php echo esc_url( $full_url ); ?>" alt="<?php echo esc_attr( get_the_title() ); ?>" />
+			</div>
+		<?php endif; ?>
+
 		<?php if ( count( $gallery ) > 1 ) : ?>
 			<section class="post-gallery" aria-label="<?php esc_attr_e( 'All wallpapers in this post', 'mimrot-wallpapers' ); ?>">
 				<h2>
@@ -163,8 +197,7 @@ get_header();
 							class="card gallery-card<?php echo 0 === $g_idx ? ' is-active' : ''; ?>"
 							data-gallery-idx="<?php echo esc_attr( $g_idx ); ?>"
 							data-full="<?php echo esc_url( $g_img['full'] ); ?>"
-							data-large="<?php echo esc_url( $g_img['large'] ); ?>"
-							data-med="<?php echo esc_url( $g_img['med'] ); ?>"
+							data-meta="<?php echo esc_attr( $g_img['meta_label'] ); ?>"
 						>
 							<div class="art">
 								<img src="<?php echo esc_url( $g_img['thumb'] ); ?>" alt="<?php echo esc_attr( $g_img['alt'] ); ?>" loading="lazy" />
@@ -172,7 +205,7 @@ get_header();
 							<div class="info">
 								<div>
 									<h3><?php echo esc_html( $g_img['alt'] ); ?></h3>
-									<small><?php esc_html_e( 'Click to preview', 'mimrot-wallpapers' ); ?></small>
+									<small><?php echo esc_html( $g_img['meta_label'] ? $g_img['meta_label'] : __( 'Click to preview', 'mimrot-wallpapers' ) ); ?></small>
 								</div>
 							</div>
 						</button>

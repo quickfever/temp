@@ -141,16 +141,21 @@ add_action( 'add_meta_boxes', 'mimrot_add_meta_box' );
 
 function mimrot_render_meta_box( $post ) {
 	wp_nonce_field( 'mimrot_save_meta', 'mimrot_meta_nonce' );
-	$colors = get_post_meta( $post->ID, '_mimrot_colors', true );
-	$saves  = get_post_meta( $post->ID, '_mimrot_saves', true );
+	$colors    = get_post_meta( $post->ID, '_mimrot_colors', true );
+	$saves     = get_post_meta( $post->ID, '_mimrot_saves', true );
+	$downloads = (int) get_post_meta( $post->ID, '_mimrot_downloads', true );
 	?>
 	<p>
 		<label for="mimrot_colors"><strong><?php esc_html_e( 'Palette Colors (comma-separated)', 'mimrot-wallpapers' ); ?></strong></label><br />
 		<input type="text" id="mimrot_colors" name="mimrot_colors" value="<?php echo esc_attr( $colors ); ?>" placeholder="#ff6a1a, #ff2e7e, #7a5cff, #17151c" style="width:100%;" />
 	</p>
 	<p>
-		<label for="mimrot_saves"><strong><?php esc_html_e( 'Base Saves Count', 'mimrot-wallpapers' ); ?></strong></label><br />
-		<input type="number" id="mimrot_saves" name="mimrot_saves" value="<?php echo esc_attr( $saves ? $saves : 120 ); ?>" min="0" style="width:100%;" />
+		<label for="mimrot_saves"><strong><?php esc_html_e( 'Saves Count', 'mimrot-wallpapers' ); ?></strong></label><br />
+		<input type="number" id="mimrot_saves" name="mimrot_saves" value="<?php echo esc_attr( '' !== $saves ? $saves : 120 ); ?>" min="0" style="width:100%;" />
+	</p>
+	<p>
+		<label for="mimrot_downloads"><strong><?php esc_html_e( 'Downloads Count', 'mimrot-wallpapers' ); ?></strong></label><br />
+		<input type="number" id="mimrot_downloads" name="mimrot_downloads" value="<?php echo esc_attr( $downloads ); ?>" min="0" style="width:100%;" />
 	</p>
 	<?php
 }
@@ -172,8 +177,73 @@ function mimrot_save_meta_box( $post_id ) {
 	if ( isset( $_POST['mimrot_saves'] ) ) {
 		update_post_meta( $post_id, '_mimrot_saves', absint( $_POST['mimrot_saves'] ) );
 	}
+	if ( isset( $_POST['mimrot_downloads'] ) ) {
+		update_post_meta( $post_id, '_mimrot_downloads', absint( $_POST['mimrot_downloads'] ) );
+	}
 }
 add_action( 'save_post_post', 'mimrot_save_meta_box' );
+
+/**
+ * Get normalized saves count for a wallpaper post.
+ */
+function mimrot_get_saves_count( $post_id ) {
+	$raw = get_post_meta( $post_id, '_mimrot_saves', true );
+	if ( '' !== $raw && is_numeric( $raw ) ) {
+		return max( 0, (int) $raw );
+	}
+	return 120 + ( $post_id % 16 ) * 37;
+}
+
+/**
+ * Get downloads count for a wallpaper post.
+ */
+function mimrot_get_downloads_count( $post_id ) {
+	return max( 0, (int) get_post_meta( $post_id, '_mimrot_downloads', true ) );
+}
+
+/**
+ * Return up to $limit post IDs for the hero 3D deck, preferring sticky posts without ever exceeding $limit.
+ */
+function mimrot_get_hero_deck_ids( $limit = 3 ) {
+	$ids    = array();
+	$sticky = get_option( 'sticky_posts', array() );
+
+	if ( is_array( $sticky ) && ! empty( $sticky ) ) {
+		$sticky_ids = array_values( array_filter( array_map( 'absint', $sticky ) ) );
+		if ( ! empty( $sticky_ids ) ) {
+			$sticky_posts = get_posts(
+				array(
+					'post_type'           => 'post',
+					'post_status'         => 'publish',
+					'post__in'            => $sticky_ids,
+					'posts_per_page'      => $limit,
+					'orderby'             => 'date',
+					'order'               => 'DESC',
+					'fields'              => 'ids',
+					'ignore_sticky_posts' => true,
+				)
+			);
+			$ids = array_merge( $ids, $sticky_posts );
+		}
+	}
+
+	if ( count( $ids ) < $limit ) {
+		$needed = $limit - count( $ids );
+		$recent = get_posts(
+			array(
+				'post_type'           => 'post',
+				'post_status'         => 'publish',
+				'posts_per_page'      => $needed,
+				'post__not_in'        => $ids,
+				'fields'              => 'ids',
+				'ignore_sticky_posts' => true,
+			)
+		);
+		$ids = array_merge( $ids, $recent );
+	}
+
+	return array_slice( array_values( array_unique( $ids ) ), 0, $limit );
+}
 
 /**
  * Get wallpaper palette colors (custom meta or deterministic fallback).
@@ -198,6 +268,96 @@ function mimrot_get_colors( $post_id ) {
 }
 
 /**
+ * Convert a CSS hex or hsl() color string into an [r, g, b] array (0-255).
+ */
+function mimrot_parse_color_rgb( $color ) {
+	$color = trim( strtolower( (string) $color ) );
+	if ( preg_match( '/^#?([a-f0-9]{3}|[a-f0-9]{6})$/', $color, $m ) ) {
+		$hex = $m[1];
+		if ( 3 === strlen( $hex ) ) {
+			$hex = $hex[0] . $hex[0] . $hex[1] . $hex[1] . $hex[2] . $hex[2];
+		}
+		return array(
+			hexdec( substr( $hex, 0, 2 ) ),
+			hexdec( substr( $hex, 2, 2 ) ),
+			hexdec( substr( $hex, 4, 2 ) ),
+		);
+	}
+	if ( preg_match( '/hsl\(\s*(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)%[,\s]+(\d+(?:\.\d+)?)%\s*\)/', $color, $m ) ) {
+		$h = fmod( (float) $m[1], 360.0 ) / 360.0;
+		$s = max( 0.0, min( 1.0, (float) $m[2] / 100.0 ) );
+		$l = max( 0.0, min( 1.0, (float) $m[3] / 100.0 ) );
+		if ( 0.0 === $s ) {
+			$v = (int) round( $l * 255 );
+			return array( $v, $v, $v );
+		}
+		$q    = $l < 0.5 ? $l * ( 1 + $s ) : $l + $s - $l * $s;
+		$p    = 2 * $l - $q;
+		$conv = function ( $t ) use ( $p, $q ) {
+			if ( $t < 0 ) {
+				$t += 1;
+			}
+			if ( $t > 1 ) {
+				$t -= 1;
+			}
+			if ( $t < 1 / 6 ) {
+				return $p + ( $q - $p ) * 6 * $t;
+			}
+			if ( $t < 1 / 2 ) {
+				return $q;
+			}
+			if ( $t < 2 / 3 ) {
+				return $p + ( $q - $p ) * ( 2 / 3 - $t ) * 6;
+			}
+			return $p;
+		};
+		return array(
+			(int) round( $conv( $h + 1 / 3 ) * 255 ),
+			(int) round( $conv( $h ) * 255 ),
+			(int) round( $conv( $h - 1 / 3 ) * 255 ),
+		);
+	}
+	return null;
+}
+
+/**
+ * Compute minimum RGB Euclidean distance between a target hex color and a post's palette.
+ */
+function mimrot_post_color_distance( $post_id, $target_rgb ) {
+	$colors   = mimrot_get_colors( $post_id );
+	$min_dist = 9999.0;
+
+	foreach ( $colors as $c ) {
+		$rgb = mimrot_parse_color_rgb( $c );
+		if ( ! $rgb ) {
+			continue;
+		}
+		$dr   = $rgb[0] - $target_rgb[0];
+		$dg   = $rgb[1] - $target_rgb[1];
+		$db   = $rgb[2] - $target_rgb[2];
+		$dist = sqrt( $dr * $dr + $dg * $dg + $db * $db );
+		if ( $dist < $min_dist ) {
+			$min_dist = $dist;
+		}
+	}
+	return $min_dist;
+}
+
+/**
+ * Curated quick color filter presets for the browse bar.
+ */
+function mimrot_get_color_presets() {
+	return array(
+		array( 'hex' => '#ff6a1a', 'label' => __( 'Orange', 'mimrot-wallpapers' ) ),
+		array( 'hex' => '#ff2e7e', 'label' => __( 'Pink', 'mimrot-wallpapers' ) ),
+		array( 'hex' => '#7a5cff', 'label' => __( 'Violet', 'mimrot-wallpapers' ) ),
+		array( 'hex' => '#38d9a9', 'label' => __( 'Teal', 'mimrot-wallpapers' ) ),
+		array( 'hex' => '#4dabf7', 'label' => __( 'Blue', 'mimrot-wallpapers' ) ),
+		array( 'hex' => '#0b0a0e', 'label' => __( 'AMOLED Dark', 'mimrot-wallpapers' ) ),
+	);
+}
+
+/**
  * Get deterministic CSS gradient fallback when a post has no featured image.
  */
 function mimrot_fallback_gradient( $post_id ) {
@@ -211,10 +371,53 @@ function mimrot_fallback_gradient( $post_id ) {
 }
 
 /**
+ * Build a human-readable file metadata string (dimensions, format, file size) for an attachment.
+ */
+function mimrot_get_attachment_file_details( $att_id, $full_url ) {
+	$width    = 0;
+	$height   = 0;
+	$filesize = '';
+	$ext      = '';
+
+	if ( $att_id > 0 ) {
+		$meta = wp_get_attachment_metadata( $att_id );
+		if ( is_array( $meta ) ) {
+			$width  = ! empty( $meta['width'] ) ? (int) $meta['width'] : 0;
+			$height = ! empty( $meta['height'] ) ? (int) $meta['height'] : 0;
+		}
+		$file_path = get_attached_file( $att_id );
+		if ( $file_path && file_exists( $file_path ) ) {
+			$bytes = filesize( $file_path );
+			if ( false !== $bytes && $bytes > 0 ) {
+				$filesize = size_format( $bytes, 1 );
+			}
+			$ext = strtoupper( (string) pathinfo( $file_path, PATHINFO_EXTENSION ) );
+		}
+	}
+
+	if ( '' === $ext && $full_url ) {
+		$path_ext = pathinfo( (string) wp_parse_url( $full_url, PHP_URL_PATH ), PATHINFO_EXTENSION );
+		$ext      = $path_ext ? strtoupper( $path_ext ) : '';
+	}
+
+	$dimensions = ( $width > 0 && $height > 0 ) ? sprintf( '%d × %d', $width, $height ) : '';
+	$parts      = array_filter( array( $dimensions, $ext, $filesize ) );
+
+	return array(
+		'width'      => $width,
+		'height'     => $height,
+		'dimensions' => $dimensions,
+		'filesize'   => $filesize,
+		'ext'        => $ext,
+		'label'      => implode( ' · ', $parts ),
+	);
+}
+
+/**
  * Collect all unique wallpaper images for a post (Featured Image + Gutenberg Gallery/Image blocks + Classic Galleries + Attachments).
  *
  * @param int $post_id Post ID.
- * @return array<int, array<string, string>>
+ * @return array<int, array<string, mixed>>
  */
 function mimrot_get_post_gallery_images( $post_id ) {
 	$post = get_post( $post_id );
@@ -303,13 +506,20 @@ function mimrot_get_post_gallery_images( $post_id ) {
 		$thumb              = wp_get_attachment_image_url( $att_id, 'mimrot-card' );
 		$alt                = get_post_meta( $att_id, '_wp_attachment_image_alt', true );
 		$title              = get_the_title( $att_id );
+		$details            = mimrot_get_attachment_file_details( $att_id, $full );
 
 		$items[] = array(
-			'full'  => $full,
-			'large' => $large ? $large : $full,
-			'med'   => $med ? $med : $full,
-			'thumb' => $thumb ? $thumb : $full,
-			'alt'   => $alt ? $alt : ( $title ? $title : get_the_title( $post_id ) ),
+			'full'       => $full,
+			'large'      => $large ? $large : $full,
+			'med'        => $med ? $med : $full,
+			'thumb'      => $thumb ? $thumb : $full,
+			'alt'        => $alt ? $alt : ( $title ? $title : get_the_title( $post_id ) ),
+			'width'      => $details['width'],
+			'height'     => $details['height'],
+			'dimensions' => $details['dimensions'],
+			'filesize'   => $details['filesize'],
+			'ext'        => $details['ext'],
+			'meta_label' => $details['label'],
 		);
 	}
 
@@ -318,12 +528,19 @@ function mimrot_get_post_gallery_images( $post_id ) {
 			continue;
 		}
 		$seen_urls[ $raw_url ] = true;
+		$details               = mimrot_get_attachment_file_details( 0, $raw_url );
 		$items[]               = array(
-			'full'  => $raw_url,
-			'large' => $raw_url,
-			'med'   => $raw_url,
-			'thumb' => $raw_url,
-			'alt'   => get_the_title( $post_id ),
+			'full'       => $raw_url,
+			'large'      => $raw_url,
+			'med'        => $raw_url,
+			'thumb'      => $raw_url,
+			'alt'        => get_the_title( $post_id ),
+			'width'      => 0,
+			'height'     => 0,
+			'dimensions' => '',
+			'filesize'   => '',
+			'ext'        => $details['ext'],
+			'meta_label' => $details['label'],
 		);
 	}
 
@@ -331,25 +548,184 @@ function mimrot_get_post_gallery_images( $post_id ) {
 }
 
 /**
- * AJAX category + search filter for the masonry grid.
+ * Output OpenGraph & Twitter Card metadata for rich social previews.
+ */
+function mimrot_social_meta_tags() {
+	$site_name = get_bloginfo( 'name' );
+	$desc      = get_bloginfo( 'description' );
+	$title     = wp_get_document_title();
+	$url       = home_url( '/' );
+	$type      = 'website';
+	$img_url   = '';
+	$img_w     = 0;
+	$img_h     = 0;
+
+	if ( is_singular( 'post' ) ) {
+		$post_id = get_queried_object_id();
+		$title   = get_the_title( $post_id ) . ' — ' . $site_name;
+		$url     = get_permalink( $post_id );
+		$type    = 'article';
+		$excerpt = get_the_excerpt( $post_id );
+		if ( $excerpt ) {
+			$desc = wp_strip_all_tags( $excerpt );
+		}
+		$gallery = mimrot_get_post_gallery_images( $post_id );
+		if ( ! empty( $gallery ) ) {
+			$img_url = $gallery[0]['full'];
+			$img_w   = (int) $gallery[0]['width'];
+			$img_h   = (int) $gallery[0]['height'];
+		}
+	} elseif ( is_archive() ) {
+		$title = wp_strip_all_tags( get_the_archive_title() ) . ' — ' . $site_name;
+		$url   = home_url( add_query_arg( array() ) );
+	} else {
+		$deck_ids = mimrot_get_hero_deck_ids( 1 );
+		if ( ! empty( $deck_ids ) ) {
+			$img_url = (string) get_the_post_thumbnail_url( $deck_ids[0], 'full' );
+		}
+	}
+
+	echo '<meta name="description" content="' . esc_attr( $desc ) . '" />' . "\n";
+	echo '<meta property="og:site_name" content="' . esc_attr( $site_name ) . '" />' . "\n";
+	echo '<meta property="og:type" content="' . esc_attr( $type ) . '" />' . "\n";
+	echo '<meta property="og:title" content="' . esc_attr( $title ) . '" />' . "\n";
+	echo '<meta property="og:description" content="' . esc_attr( $desc ) . '" />' . "\n";
+	echo '<meta property="og:url" content="' . esc_url( $url ) . '" />' . "\n";
+	if ( $img_url ) {
+		echo '<meta property="og:image" content="' . esc_url( $img_url ) . '" />' . "\n";
+		if ( $img_w > 0 && $img_h > 0 ) {
+			echo '<meta property="og:image:width" content="' . esc_attr( (string) $img_w ) . '" />' . "\n";
+			echo '<meta property="og:image:height" content="' . esc_attr( (string) $img_h ) . '" />' . "\n";
+		}
+	}
+	echo '<meta name="twitter:card" content="' . esc_attr( $img_url ? 'summary_large_image' : 'summary' ) . '" />' . "\n";
+	echo '<meta name="twitter:title" content="' . esc_attr( $title ) . '" />' . "\n";
+	echo '<meta name="twitter:description" content="' . esc_attr( $desc ) . '" />' . "\n";
+	if ( $img_url ) {
+		echo '<meta name="twitter:image" content="' . esc_url( $img_url ) . '" />' . "\n";
+	}
+}
+add_action( 'wp_head', 'mimrot_social_meta_tags', 5 );
+
+/**
+ * AJAX category + search + saved + color filter with Load More pagination.
  */
 function mimrot_ajax_filter() {
 	check_ajax_referer( 'mimrot_filter_nonce', 'nonce' );
 
-	$cat_slug = isset( $_POST['category'] ) ? sanitize_text_field( wp_unslash( $_POST['category'] ) ) : 'all';
-	$search   = isset( $_POST['search'] ) ? sanitize_text_field( wp_unslash( $_POST['search'] ) ) : '';
+	$cat_slug  = isset( $_POST['category'] ) ? sanitize_text_field( wp_unslash( $_POST['category'] ) ) : 'all';
+	$search    = isset( $_POST['search'] ) ? sanitize_text_field( wp_unslash( $_POST['search'] ) ) : '';
+	$color     = isset( $_POST['color'] ) ? sanitize_text_field( wp_unslash( $_POST['color'] ) ) : '';
+	$saved_raw = isset( $_POST['saved_ids'] ) ? sanitize_text_field( wp_unslash( $_POST['saved_ids'] ) ) : '';
+	$paged     = isset( $_POST['paged'] ) ? max( 1, absint( $_POST['paged'] ) ) : 1;
+	$per_page  = isset( $_POST['per_page'] ) ? min( 24, max( 1, absint( $_POST['per_page'] ) ) ) : 8;
 
-	$args = array(
-		'post_type'           => 'post',
-		'post_status'         => 'publish',
-		'posts_per_page'      => 24,
-		'ignore_sticky_posts' => true,
-	);
-	if ( $cat_slug && 'all' !== $cat_slug ) {
-		$args['category_name'] = $cat_slug;
+	// Saved favorites view.
+	if ( '__saved' === $cat_slug ) {
+		$saved_ids = array_values(
+			array_unique(
+				array_filter(
+					array_map( 'absint', explode( ',', $saved_raw ) )
+				)
+			)
+		);
+		if ( empty( $saved_ids ) ) {
+			wp_send_json_success(
+				array(
+					'html'     => '<p class="empty">' . esc_html__( 'No saved wallpapers yet. Tap ♥ on any wallpaper to save it here.', 'mimrot-wallpapers' ) . '</p>',
+					'page'     => 1,
+					'maxPages' => 1,
+					'total'    => 0,
+				)
+			);
+		}
+		$args = array(
+			'post_type'           => 'post',
+			'post_status'         => 'publish',
+			'post__in'            => $saved_ids,
+			'orderby'             => 'post__in',
+			'posts_per_page'      => $per_page,
+			'paged'               => $paged,
+			'ignore_sticky_posts' => true,
+		);
+		if ( '' !== $search ) {
+			$args['s'] = $search;
+		}
+	} else {
+		$args = array(
+			'post_type'           => 'post',
+			'post_status'         => 'publish',
+			'posts_per_page'      => $per_page,
+			'paged'               => $paged,
+			'ignore_sticky_posts' => true,
+		);
+		if ( $cat_slug && 'all' !== $cat_slug ) {
+			$args['category_name'] = $cat_slug;
+		}
+		if ( '' !== $search ) {
+			$args['s'] = $search;
+		}
 	}
-	if ( $search !== '' ) {
-		$args['s'] = $search;
+
+	// Color similarity filter.
+	$target_rgb = $color ? mimrot_parse_color_rgb( $color ) : null;
+	if ( $target_rgb ) {
+		$pool_args                   = $args;
+		$pool_args['posts_per_page'] = -1;
+		$pool_args['paged']          = 1;
+		$pool_args['fields']         = 'ids';
+		$candidate_ids               = get_posts( $pool_args );
+
+		$scored = array();
+		foreach ( $candidate_ids as $cid ) {
+			$dist = mimrot_post_color_distance( $cid, $target_rgb );
+			if ( $dist <= 135.0 ) {
+				$scored[ $cid ] = $dist;
+			}
+		}
+		asort( $scored );
+		$matched_ids = array_keys( $scored );
+		$total       = count( $matched_ids );
+		$max_pages   = max( 1, (int) ceil( $total / $per_page ) );
+		$slice_ids   = array_slice( $matched_ids, ( $paged - 1 ) * $per_page, $per_page );
+
+		if ( empty( $slice_ids ) ) {
+			wp_send_json_success(
+				array(
+					'html'     => '<p class="empty">' . esc_html__( 'No wallpapers match that color yet. Try another swatch or clear the filter.', 'mimrot-wallpapers' ) . '</p>',
+					'page'     => $paged,
+					'maxPages' => $max_pages,
+					'total'    => 0,
+				)
+			);
+		}
+
+		$query = new WP_Query(
+			array(
+				'post_type'           => 'post',
+				'post_status'         => 'publish',
+				'post__in'            => $slice_ids,
+				'orderby'             => 'post__in',
+				'posts_per_page'      => count( $slice_ids ),
+				'ignore_sticky_posts' => true,
+			)
+		);
+		ob_start();
+		while ( $query->have_posts() ) {
+			$query->the_post();
+			get_template_part( 'template-parts/wallpaper-card' );
+		}
+		$html = ob_get_clean();
+		wp_reset_postdata();
+
+		wp_send_json_success(
+			array(
+				'html'     => $html,
+				'page'     => $paged,
+				'maxPages' => $max_pages,
+				'total'    => $total,
+			)
+		);
 	}
 
 	$query = new WP_Query( $args );
@@ -365,7 +741,157 @@ function mimrot_ajax_filter() {
 	$html = ob_get_clean();
 	wp_reset_postdata();
 
-	wp_send_json_success( array( 'html' => $html ) );
+	wp_send_json_success(
+		array(
+			'html'     => $html,
+			'page'     => $paged,
+			'maxPages' => max( 1, (int) $query->max_num_pages ),
+			'total'    => (int) $query->found_posts,
+		)
+	);
 }
 add_action( 'wp_ajax_mimrot_filter', 'mimrot_ajax_filter' );
 add_action( 'wp_ajax_nopriv_mimrot_filter', 'mimrot_ajax_filter' );
+
+/**
+ * Persist wallpaper save/unsave counter via AJAX.
+ */
+function mimrot_ajax_toggle_save() {
+	check_ajax_referer( 'mimrot_filter_nonce', 'nonce' );
+
+	$post_id = isset( $_POST['post_id'] ) ? absint( $_POST['post_id'] ) : 0;
+	$delta   = isset( $_POST['delta'] ) ? (int) $_POST['delta'] : 0;
+	if ( ! $post_id || 'post' !== get_post_type( $post_id ) ) {
+		wp_send_json_error( array( 'message' => 'Invalid post' ), 400 );
+	}
+
+	$delta   = $delta >= 0 ? 1 : -1;
+	$current = mimrot_get_saves_count( $post_id );
+	$updated = max( 0, $current + $delta );
+	update_post_meta( $post_id, '_mimrot_saves', $updated );
+
+	wp_send_json_success(
+		array(
+			'postId' => $post_id,
+			'saves'  => $updated,
+		)
+	);
+}
+add_action( 'wp_ajax_mimrot_toggle_save', 'mimrot_ajax_toggle_save' );
+add_action( 'wp_ajax_nopriv_mimrot_toggle_save', 'mimrot_ajax_toggle_save' );
+
+/**
+ * Persist real wallpaper download counter via AJAX.
+ */
+function mimrot_ajax_track_download() {
+	check_ajax_referer( 'mimrot_filter_nonce', 'nonce' );
+
+	$post_id = isset( $_POST['post_id'] ) ? absint( $_POST['post_id'] ) : 0;
+	if ( ! $post_id || 'post' !== get_post_type( $post_id ) ) {
+		wp_send_json_error( array( 'message' => 'Invalid post' ), 400 );
+	}
+
+	$updated = mimrot_get_downloads_count( $post_id ) + 1;
+	update_post_meta( $post_id, '_mimrot_downloads', $updated );
+
+	wp_send_json_success(
+		array(
+			'postId'    => $post_id,
+			'downloads' => $updated,
+		)
+	);
+}
+add_action( 'wp_ajax_mimrot_track_download', 'mimrot_ajax_track_download' );
+add_action( 'wp_ajax_nopriv_mimrot_track_download', 'mimrot_ajax_track_download' );
+
+/**
+ * Persist newsletter subscriber emails in WordPress options via AJAX.
+ */
+function mimrot_ajax_subscribe() {
+	check_ajax_referer( 'mimrot_filter_nonce', 'nonce' );
+
+	$email = isset( $_POST['email'] ) ? sanitize_email( wp_unslash( $_POST['email'] ) ) : '';
+	if ( ! is_email( $email ) ) {
+		wp_send_json_error( array( 'message' => __( 'Please enter a valid email address.', 'mimrot-wallpapers' ) ), 400 );
+	}
+
+	$subscribers = get_option( 'mimrot_newsletter_subscribers', array() );
+	if ( ! is_array( $subscribers ) ) {
+		$subscribers = array();
+	}
+
+	$key = strtolower( $email );
+	if ( isset( $subscribers[ $key ] ) ) {
+		wp_send_json_success(
+			array(
+				'already' => true,
+				'message' => __( 'You are already subscribed.', 'mimrot-wallpapers' ),
+			)
+		);
+	}
+
+	$subscribers[ $key ] = array(
+		'email'         => $email,
+		'subscribed_at' => current_time( 'mysql', true ),
+	);
+	update_option( 'mimrot_newsletter_subscribers', $subscribers, false );
+
+	wp_send_json_success(
+		array(
+			'already' => false,
+			'message' => __( 'Subscribed! Watch your inbox for new wallpapers.', 'mimrot-wallpapers' ),
+		)
+	);
+}
+add_action( 'wp_ajax_mimrot_subscribe', 'mimrot_ajax_subscribe' );
+add_action( 'wp_ajax_nopriv_mimrot_subscribe', 'mimrot_ajax_subscribe' );
+
+/**
+ * Register a simple Tools -> Mimrot Subscribers admin page so stored emails can be viewed/copied.
+ */
+function mimrot_register_subscribers_page() {
+	add_management_page(
+		__( 'Mimrot Subscribers', 'mimrot-wallpapers' ),
+		__( 'Mimrot Subscribers', 'mimrot-wallpapers' ),
+		'manage_options',
+		'mimrot-subscribers',
+		'mimrot_render_subscribers_page'
+	);
+}
+add_action( 'admin_menu', 'mimrot_register_subscribers_page' );
+
+function mimrot_render_subscribers_page() {
+	if ( ! current_user_can( 'manage_options' ) ) {
+		return;
+	}
+	$subscribers = get_option( 'mimrot_newsletter_subscribers', array() );
+	if ( ! is_array( $subscribers ) ) {
+		$subscribers = array();
+	}
+	?>
+	<div class="wrap">
+		<h1><?php esc_html_e( 'Mimrot Newsletter Subscribers', 'mimrot-wallpapers' ); ?> (<?php echo esc_html( (string) count( $subscribers ) ); ?>)</h1>
+		<?php if ( empty( $subscribers ) ) : ?>
+			<p><?php esc_html_e( 'No subscribers yet.', 'mimrot-wallpapers' ); ?></p>
+		<?php else : ?>
+			<table class="widefat striped" style="max-width:720px;margin-top:16px;">
+				<thead>
+					<tr>
+						<th><?php esc_html_e( 'Email', 'mimrot-wallpapers' ); ?></th>
+						<th><?php esc_html_e( 'Subscribed (UTC)', 'mimrot-wallpapers' ); ?></th>
+					</tr>
+				</thead>
+				<tbody>
+					<?php foreach ( array_reverse( $subscribers ) as $sub ) : ?>
+						<tr>
+							<td><?php echo esc_html( $sub['email'] ); ?></td>
+							<td><?php echo esc_html( $sub['subscribed_at'] ); ?></td>
+						</tr>
+					<?php endforeach; ?>
+				</tbody>
+			</table>
+		<?php endif; ?>
+	</div>
+	<?php
+}
+

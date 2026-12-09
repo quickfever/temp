@@ -28,15 +28,18 @@ $published_count = (int) wp_count_posts( 'post' )->publish;
 
 		<div class="deck" id="deck" aria-label="<?php esc_attr_e( 'Featured wallpapers', 'mimrot-wallpapers' ); ?>">
 			<?php
-			$deck_query = new WP_Query(
-				array(
-					'post_type'           => 'post',
-					'post_status'         => 'publish',
-					'posts_per_page'      => 3,
-					'ignore_sticky_posts' => false,
-				)
-			);
-			if ( $deck_query->have_posts() ) :
+			$deck_ids = mimrot_get_hero_deck_ids( 3 );
+			if ( ! empty( $deck_ids ) ) :
+				$deck_query = new WP_Query(
+					array(
+						'post_type'           => 'post',
+						'post_status'         => 'publish',
+						'post__in'            => $deck_ids,
+						'orderby'             => 'post__in',
+						'posts_per_page'      => 3,
+						'ignore_sticky_posts' => true,
+					)
+				);
 				while ( $deck_query->have_posts() ) :
 					$deck_query->the_post();
 					$grad = mimrot_fallback_gradient( get_the_ID() );
@@ -59,6 +62,9 @@ $published_count = (int) wp_count_posts( 'post' )->publish;
 		<h2><?php esc_html_e( 'Latest wallpapers', 'mimrot-wallpapers' ); ?></h2>
 		<div id="chips" class="chips-wrap">
 			<button type="button" class="chip on" data-cat="all"><?php esc_html_e( 'All', 'mimrot-wallpapers' ); ?></button>
+			<button type="button" class="chip chip-saved" data-cat="__saved" id="savedChip">
+				&#9829; <?php esc_html_e( 'Saved', 'mimrot-wallpapers' ); ?><span id="savedChipCount"></span>
+			</button>
 			<?php
 			$cats = get_categories( array( 'hide_empty' => true, 'orderby' => 'count', 'order' => 'DESC' ) );
 			foreach ( $cats as $cat ) :
@@ -70,16 +76,42 @@ $published_count = (int) wp_count_posts( 'post' )->publish;
 		</div>
 	</div>
 
-	<div class="grid" id="grid">
+	<div class="color-bar" id="colorBar" aria-label="<?php esc_attr_e( 'Filter by color', 'mimrot-wallpapers' ); ?>">
+		<span class="color-bar-label"><?php esc_html_e( 'Color:', 'mimrot-wallpapers' ); ?></span>
+		<div class="color-dots" id="colorFilters">
+			<?php foreach ( mimrot_get_color_presets() as $preset ) : ?>
+				<button
+					type="button"
+					class="color-dot"
+					data-color="<?php echo esc_attr( $preset['hex'] ); ?>"
+					style="background:<?php echo esc_attr( $preset['hex'] ); ?>"
+					title="<?php echo esc_attr( $preset['label'] ); ?>"
+					aria-label="<?php echo esc_attr( sprintf( __( 'Filter by %s', 'mimrot-wallpapers' ), $preset['label'] ) ); ?>"
+				></button>
+			<?php endforeach; ?>
+		</div>
+		<button type="button" class="color-active-tag" id="colorClear" hidden>
+			<span class="color-swatch-mini" id="colorClearDot"></span>
+			<span id="colorClearLabel"></span> &times;
+		</button>
+	</div>
+
+	<?php
+	$per_page   = 8;
+	$grid_query = new WP_Query(
+		array(
+			'post_type'           => 'post',
+			'post_status'         => 'publish',
+			'posts_per_page'      => $per_page,
+			'paged'               => 1,
+			'ignore_sticky_posts' => true,
+		)
+	);
+	$max_pages = max( 1, (int) $grid_query->max_num_pages );
+	?>
+
+	<div class="grid" id="grid" data-per-page="<?php echo esc_attr( (string) $per_page ); ?>">
 		<?php
-		$grid_query = new WP_Query(
-			array(
-				'post_type'           => 'post',
-				'post_status'         => 'publish',
-				'posts_per_page'      => 24,
-				'ignore_sticky_posts' => true,
-			)
-		);
 		if ( $grid_query->have_posts() ) :
 			while ( $grid_query->have_posts() ) :
 				$grid_query->the_post();
@@ -92,10 +124,22 @@ $published_count = (int) wp_count_posts( 'post' )->publish;
 		?>
 	</div>
 
+	<div class="load-more-wrap" id="loadMoreWrap"<?php echo $max_pages <= 1 ? ' hidden' : ''; ?>>
+		<button
+			type="button"
+			class="load-more-btn"
+			id="loadMoreBtn"
+			data-page="1"
+			data-max="<?php echo esc_attr( (string) $max_pages ); ?>"
+		>
+			<?php esc_html_e( 'Load more wallpapers', 'mimrot-wallpapers' ); ?>
+		</button>
+	</div>
+
 	<div class="news">
 		<h2><?php echo esc_html( get_theme_mod( 'mimrot_news_heading', __( 'New wallpapers in your inbox', 'mimrot-wallpapers' ) ) ); ?></h2>
 		<form id="newsForm">
-			<input type="email" required placeholder="you@email.com" aria-label="<?php esc_attr_e( 'Email', 'mimrot-wallpapers' ); ?>" />
+			<input type="email" name="email" required placeholder="you@email.com" aria-label="<?php esc_attr_e( 'Email', 'mimrot-wallpapers' ); ?>" />
 			<button class="cta" type="submit"><?php esc_html_e( 'Subscribe', 'mimrot-wallpapers' ); ?></button>
 		</form>
 	</div>

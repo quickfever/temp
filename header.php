@@ -50,4 +50,37 @@
 			aria-label="<?php esc_attr_e( 'Search wallpapers', 'mimrot-wallpapers' ); ?>"
 		/>
 	</form>
+
+	<button
+		type="button"
+		class="menu-toggle"
+		id="menuToggle"
+		aria-expanded="false"
+		aria-controls="mobileNav"
+		aria-label="<?php esc_attr_e( 'Toggle navigation menu', 'mimrot-wallpapers' ); ?>"
+	>
+		<span></span>
+		<span></span>
+		<span></span>
+	</button>
 </header>
+
+<nav class="mobile-nav" id="mobileNav" aria-label="<?php esc_attr_e( 'Mobile Navigation', 'mimrot-wallpapers' ); ?>" hidden>
+	<?php
+	wp_nav_menu(
+		array(
+			'theme_location' => 'primary',
+			'container'      => false,
+			'fallback_cb'    => function () {
+				$wp_cat  = get_category_by_slug( 'wallpapers' );
+				$exclude = $wp_cat ? (string) $wp_cat->term_id : '';
+				echo '<ul>';
+				echo '<li><a href="' . esc_url( home_url( '/#browse' ) ) . '">' . esc_html__( 'All Wallpapers', 'mimrot-wallpapers' ) . '</a></li>';
+				echo '<li><a href="' . esc_url( home_url( '/?saved=1#browse' ) ) . '">&#9829; ' . esc_html__( 'Saved', 'mimrot-wallpapers' ) . '</a></li>';
+				wp_list_categories( array( 'title_li' => '', 'number' => 6, 'exclude' => $exclude ) );
+				echo '</ul>';
+			},
+		)
+	);
+	?>
+</nav>
